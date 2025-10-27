@@ -5,6 +5,7 @@ import br.com.tcc.kireiengine.config.model.DuplicateDetectionConfig;
 import br.com.tcc.kireiengine.config.model.DuplicateRulesConfig;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.nio.file.*;
@@ -17,6 +18,7 @@ import java.util.concurrent.atomic.AtomicLong;
 /**
  * Strategy para detecção e processamento de arquivos duplicados
  */
+@Component
 public class DuplicateDetectionStrategy implements ScheduledTaskStrategy
 {
     private static final Logger logger = LogManager.getLogger(DuplicateDetectionStrategy.class);

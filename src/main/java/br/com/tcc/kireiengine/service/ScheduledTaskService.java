@@ -1,210 +1,124 @@
 package br.com.tcc.kireiengine.service;
 
 import br.com.tcc.kireiengine.config.model.Configuration;
-import br.com.tcc.kireiengine.config.model.SeiriConfig;
-import br.com.tcc.kireiengine.config.model.SeisoConfig;
-import br.com.tcc.kireiengine.config.model.DuplicateDetectionConfig;
 import br.com.tcc.kireiengine.strategy.ScheduledTaskStrategy;
-import br.com.tcc.kireiengine.strategy.SeiriOldFilesStrategy;
-import br.com.tcc.kireiengine.strategy.SeisoTempFoldersStrategy;
-import br.com.tcc.kireiengine.strategy.DuplicateDetectionStrategy;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
 
-import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 
-/**
- * Serviço para agendar tarefas Seiri/Seiso usando Strategy Pattern
- */
+@Service
 public class ScheduledTaskService
 {
-    private static final Logger logger = LogManager.getLogger(ScheduledTaskService.class);
-    private final Configuration config;
-    private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(2); // Pool para múltiplas tarefas
-    private final List<ScheduledTaskStrategy> seiriTasks = new ArrayList<>();
-    private final List<ScheduledTaskStrategy> seisoTasks = new ArrayList<>();
-    private final List<ScheduledTaskStrategy> duplicateTasks = new ArrayList<>();
+    private static final Logger logger = LoggerFactory.getLogger(ScheduledTaskService.class);
 
-    public ScheduledTaskService(Configuration config)
+    @Autowired
+    private ConfigurationService configurationService;
+
+    @Autowired
+    private List<ScheduledTaskStrategy> scheduledStrategies;
+
+    private boolean enabled = false;
+
+    public void enable()
     {
-        this.config = config;
-        initializeStrategies();
+        enabled = true;
+        logger.info("Tarefas agendadas habilitadas");
     }
 
-    /**
-     * Inicializa strategies disponíveis
-     */
-    private void initializeStrategies()
+    public void disable()
     {
-        this.seiriTasks.add(new SeiriOldFilesStrategy());
-        this.seisoTasks.add(new SeisoTempFoldersStrategy());
-        this.duplicateTasks.add(new DuplicateDetectionStrategy());
+        enabled = false;
+        logger.info("Tarefas agendadas desabilitadas");
     }
 
-    public void startScheduler()
+    @Scheduled(fixedRate = 1800000) // 30 minutos
+    public void executeSeiriTasks()
     {
-        logger.info("Iniciando agendador de tarefas...");
-        scheduleSeiriTasks();
-        scheduleSeisoTasks();
-        scheduleDuplicateTasks();
-    }
-
-    /**
-     * Agenda tarefas Seiri
-     */
-    private void scheduleSeiriTasks()
-    {
-        SeiriConfig seiriConfig = config.getSeiriConfig();
-
-        //Validação se Seiri está habilitado
-        if (seiriConfig != null && seiriConfig.isEnabled())
-        {
-            Runnable seiriMasterTask = () ->
-            {
-                logger.info("[AGENDADOR] Executando tarefas Seiri...");
-
-                //Execução de todas as strategies de Seiri
-                for (ScheduledTaskStrategy task : seiriTasks)
-                {
-                    try
-                    {
-                        task.execute(config);
-                    }
-                    catch (Exception e)
-                    {
-                        logger.error("Erro executando tarefa Seiri: {}", task.getClass().getSimpleName(), e);
-                    }
-                }
-            };
-
-            scheduler.scheduleAtFixedRate(
-                    seiriMasterTask,
-                    seiriConfig.getInitialDelay(),
-                    seiriConfig.getPeriod(),
-                    seiriConfig.getTimeUnit()
-            );
-
-            logger.info("Seiri agendado: {} {}", seiriConfig.getPeriod(), seiriConfig.getTimeUnit());
-        }
-        else
-        {
-            logger.info("Seiri desabilitado.");
-        }
-    }
-
-    /**
-     * Agenda tarefas Seiso
-     */
-    private void scheduleSeisoTasks()
-    {
-        SeisoConfig seisoConfig = config.getSeisoConfig();
-
-        //Validação se Seiso está habilitado
-        if (seisoConfig != null && seisoConfig.isEnabled())
-        {
-            Runnable seisoMasterTask = () ->
-            {
-                logger.info("[AGENDADOR] Executando tarefas Seiso...");
-
-                //Execução de todas as strategies de Seiso
-                for (ScheduledTaskStrategy task : seisoTasks)
-                {
-                    try
-                    {
-                        task.execute(config);
-                    }
-                    catch (Exception e)
-                    {
-                        logger.error("Erro executando tarefa Seiso: {}", task.getClass().getSimpleName(), e);
-                    }
-                }
-            };
-
-            scheduler.scheduleAtFixedRate(
-                    seisoMasterTask,
-                    seisoConfig.getInitialDelay(),
-                    seisoConfig.getPeriod(),
-                    seisoConfig.getTimeUnit()
-            );
-
-            logger.info("Seiso agendado: {} {}", seisoConfig.getPeriod(), seisoConfig.getTimeUnit());
-        }
-        else
-        {
-            logger.info("Seiso desabilitado.");
-        }
-    }
-
-    /**
-     * Para o agendador graciosamente
-     */
-    public void stopScheduler()
-    {
-        logger.info("Parando agendador...");
-        scheduler.shutdown();
+        if (!enabled) return;
 
         try
         {
-            //Aguarda 30s para tarefas terminarem
-            if (!scheduler.awaitTermination(30, TimeUnit.SECONDS))
+            Configuration config = configurationService.getCurrentConfiguration();
+            if (config == null || config.getSeiriConfig() == null || !config.getSeiriConfig().isEnabled())
             {
-                scheduler.shutdownNow();
-                logger.warn("Agendador forçado a parar.");
+                return;
+            }
+
+            logger.info("[AGENDADOR] Executando tarefas Seiri...");
+
+            for (ScheduledTaskStrategy strategy : scheduledStrategies)
+            {
+                if (strategy.getClass().getSimpleName().contains("Seiri"))
+                {
+                    strategy.execute(config);
+                }
             }
         }
-        catch (InterruptedException e)
+        catch (Exception e)
         {
-            scheduler.shutdownNow();
-            Thread.currentThread().interrupt();
+            logger.error("Erro executando tarefas Seiri", e);
         }
-
-        logger.info("Agendador encerrado.");
     }
 
-    /**
-     * Agenda tarefas de detecção de duplicados
-     */
-    private void scheduleDuplicateTasks()
+    @Scheduled(fixedRate = 7200000) // 2 horas
+    public void executeSeisoTasks()
     {
-        DuplicateDetectionConfig duplicateConfig = config.getDuplicateDetectionConfig();
+        if (!enabled) return;
 
-        //Validação se detecção está habilitada
-        if (duplicateConfig != null && duplicateConfig.isEnabled())
+        try
         {
-            Runnable duplicateTask = () ->
+            Configuration config = configurationService.getCurrentConfiguration();
+            if (config == null || config.getSeisoConfig() == null || !config.getSeisoConfig().isEnabled())
             {
-                logger.info("[AGENDADOR] Executando detecção de duplicados...");
+                return;
+            }
 
-                //Execução de todas as strategies de duplicados
-                for (ScheduledTaskStrategy task : duplicateTasks)
+            logger.info("[AGENDADOR] Executando tarefas Seiso...");
+
+            for (ScheduledTaskStrategy strategy : scheduledStrategies)
+            {
+                if (strategy.getClass().getSimpleName().contains("Seiso"))
                 {
-                    try
-                    {
-                        task.execute(config);
-                    }
-                    catch (Exception e)
-                    {
-                        logger.error("Erro executando detecção de duplicados: {}", task.getClass().getSimpleName(), e);
-                    }
+                    strategy.execute(config);
                 }
-            };
-
-            scheduler.scheduleAtFixedRate(
-                    duplicateTask,
-                    duplicateConfig.getInitialDelay(),
-                    duplicateConfig.getPeriod(),
-                    duplicateConfig.getTimeUnit()
-            );
-
-            logger.info("Detecção de duplicados agendada: {} {}", duplicateConfig.getPeriod(), duplicateConfig.getTimeUnit());
+            }
         }
-        else
+        catch (Exception e)
         {
-            logger.info("Detecção de duplicados desabilitada.");
+            logger.error("Erro executando tarefas Seiso", e);
+        }
+    }
+
+    @Scheduled(fixedRate = 21600000) // 6 horas
+    public void executeDuplicateDetection()
+    {
+        if (!enabled) return;
+
+        try
+        {
+            Configuration config = configurationService.getCurrentConfiguration();
+            if (config == null || config.getDuplicateDetectionConfig() == null || !config.getDuplicateDetectionConfig().isEnabled())
+            {
+                return;
+            }
+
+            logger.info("[AGENDADOR] Executando detecção de duplicados...");
+
+            for (ScheduledTaskStrategy strategy : scheduledStrategies)
+            {
+                if (strategy.getClass().getSimpleName().contains("Duplicate"))
+                {
+                    strategy.execute(config);
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            logger.error("Erro executando detecção de duplicados", e);
         }
     }
 }
